@@ -1,0 +1,9 @@
+# KickAssembler output
+*.prg
+*.sym
+
+# Compiled object output directory
+code/bin/
+
+# macOS
+.DS_Store

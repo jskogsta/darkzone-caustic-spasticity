@@ -1,0 +1,699 @@
+/* +---------------------------------------------------------------+
+   Demo part 1 : Darkzone logo with vector font text underneath
+
+   This introduction part shows the Darkzone logo with 'Darkzone'
+   as a vector text underneath. The vector text appears and rotates
+   and moves around a bit before finishes.
+
+   Might include a scroller with some intro text.
+   +---------------------------------------------------------------+ */
+demo_section_part_1: {
+
+	//lda vector_logo_objects 		// get the number of objects to draw
+	//bpl rotate_and_project 				// we have more to draw is Z != 0 
+	//jmp update_coordinates
+
+rotate_object:
+	jsr rotate_objects
+
+update_objects_coordinates:
+	jsr update_objects_projected_coordinates
+
+draw_updated_objects: 
+	jsr draw_objects
+
+end:
+
+	rts
+}
+
+// -------------------------------------------------------------------------------------------------------------------------
+// Rotate Objects : This continously rotates the logo, projects it and stores the coordinates centerd mid screen
+// -------------------------------------------------------------------------------------------------------------------------
+rotate_objects: {
+
+	lda vector_logo_objects 		// load the number of objects that exist
+	sta vector_logo_objects_temp 	// store the number of objects that exist in a temp variable as we will loop through this below .. 
+
+	// DRAW LOGO WITH 8 OBJECTS ----- START WITH DRAWING JUST 1 FIRST!!
+	lda #0
+	sta rx 						// set rotaion angle to 0
+
+	ldx rx 
+
+	lda cos_tables, x
+	sta cube_c
+
+	lda sin_tables, x
+	sta cube_s
+
+rotate_object_loop:
+
+	ldx vector_logo_objects_temp
+	
+	lda vector_font_n_lo,x 		// update the pointer to the number of points the existing object has
+	sta v1
+	lda vector_font_n_hi,x
+	sta v2
+
+	ldy #0
+	lda (v1),y
+	sta point_index 			// point_index now has the number of points that needs to be rotated etc. 
+
+rotate_points_in_object_loop:
+	// ROTATION ON Y AXES ////////////////////////////////////////////////////////////////////////
+	// computes xd(np) = (c*xt+s*z(np))/offset
+	
+	// identifies the memory address to the current character Y polar coordinates and populates ZP 
+
+	ldx vector_logo_objects_temp
+	lda vector_font_y_lo,x
+	sta v1
+	lda vector_font_y_hi,x
+	sta v2
+
+	ldy point_index
+	//lda y_component,y
+	lda (v1),y
+
+	sta temp_y
+	lda cube_c
+	sta multiplicand8
+	lda temp_y
+	sta multiplier8
+	jsr multiply_ab8 			// c * xt
+
+	lda multiplier8
+	sta prod 
+	lda sum8 
+	sta prod+1					// prod <--- c * xt
+
+	ldy point_index
+
+	lda cube_s
+	sta multiplicand8
+
+	ldx vector_logo_objects_temp
+	// identifies the memory address to the current character coodrinates and populates ZP 
+	lda vector_font_z_lo,x
+	sta v1
+	lda vector_font_z_hi,x
+	sta v2
+	//lda z_component,y
+	lda (v1),y 
+
+	sta multiplier8
+
+	jsr multiply_ab8 			// s * x(np)
+
+	sec 
+	lda prod+1
+	sbc sum8
+	sta prod+1
+	lda prod
+	adc multiplier8
+	sta prod 					// prod <--- prod + s * z(np)
+
+	jsr divide_prod_signed 		// divide prod by offset 64
+
+	ldy point_index
+
+	lda prod+1
+	sta yd_component,y
+
+	//computes zd(np) =(s*yt + c*z(np))/offset
+
+	lda cube_s
+	sta multiplicand8
+	lda temp_y
+	sta multiplier8
+
+	jsr multiply_ab8 			// s * yt
+
+	lda multiplier8
+	sta prod
+	lda sum8
+	sta prod+1 					// prod <--- s * yt
+
+	ldy point_index
+
+	lda cube_c
+	sta multiplicand8
+
+	ldx vector_logo_objects_temp
+	// identifies the memory address to the current character coodrinates and populates ZP 
+	lda vector_font_z_lo,x
+	sta v1
+	lda vector_font_z_hi,x
+	sta v2
+	//lda z_component,y
+	lda (v1),y
+
+	sta multiplier8
+
+	jsr multiply_ab8 			// c * z(np)
+
+	clc 
+	lda prod+1
+	adc sum8 
+	sta prod+1
+	lda prod 
+	adc multiplier8
+	sta prod 					// prod <--- prod + c * z(np)
+
+	jsr divide_prod_signed
+	ldy point_index
+
+	lda prod+1
+	sta zd_component,y 
+
+	ldx vector_logo_objects_temp
+	lda vector_font_x_lo,x
+	sta v1
+	lda vector_font_x_hi,x
+	sta v2
+
+	//lda x_component,y
+	lda (v1),y 
+
+	sta xd_component,y 			// rem x stays the same
+
+	//////////////////////////////////////////////////////////////////////////////
+
+	//sta temp_z 	// used for the following formula 
+
+	//////////////////////////////////////////////////////////////////////////////
+
+
+	// PROJECTS XD //////////////////////////////////////////////////////////////
+	// vx = 160 + (x*fs)/(z + fs)
+
+	lda zd_component,y 
+	bpl positive_zd
+
+	sec
+	lda #$00
+	sbc zd_component,y 
+	tax 						// takes complement of zd and puts it in x
+	lda projneg,x 				// loads negative volue of projection coefficient
+
+	jmp skip_positive_zd
+
+positive_zd:
+	ldx zd_component,y 
+
+	lda projpos,x 				// loads positive value of projection coefficient
+
+skip_positive_zd:
+	sta multiplicand8
+	lda xd_component,y 			// now project yd
+	sta multiplier8
+
+	jsr multiply_ab8 			// projpos or neg * xd_component
+
+	jsr divide_signed 			// / 64
+
+	ldy point_index
+
+	clc 
+	lda sum8
+	adc #30					// we know that the middle of screen #160 will not cause problem
+
+	bcs x1more
+	sta vex, y
+	lda #0
+	sta vexx, y 
+	jmp x1done
+
+x1more: 	
+
+	sta vex, y 					// x vertex
+	lda #1
+	sta vexx, y 
+
+x1done:
+	// projects yd
+	// vy = 100 + (y*fs)/(z + fs)
+
+	lda zd_component, y 
+	bpl positive_zd2
+
+	sec
+	lda #$00
+	sbc zd_component,y 
+	tax                     	//takes complement of zd and puts it in x 
+
+	lda projneg, x          	//loads negative value of projection coefficient
+
+
+	jmp skip_positive_zd2
+
+
+positive_zd2:
+	ldx zd_component, y    
+
+	lda projpos, x          	//loads positive value of projection coefficient 
+
+skip_positive_zd2:
+
+	sta multiplicand8
+	lda yd_component, y     	//now project yd  
+	sta multiplier8 
+
+
+	jsr multiply_ab8        	//projpos or neg * xd_component 
+
+	jsr divide_signed       	// / 64
+
+	ldy point_index 
+
+	clc
+	lda sum8
+	//adc #100
+	sta vey,y               	// y vertex 
+	lda #0
+	sta vey2,y
+
+	// have to check whether we have now rotated & projected the last point in the object
+	dec point_index 
+	bpl jump_rotate_loop
+
+	jmp start_storing_rotated_polar_coordinates 
+
+jump_rotate_loop:
+	jmp rotate_points_in_object_loop
+
+start_storing_rotated_polar_coordinates:
+
+//	lda vector_logo_objects 		// load how many objects we are going to manage
+//	sta vector_logo_objects_temp 	// store the number of objects into a temp variable that we are going to count down in the loop below
+//
+//	ldx vector_logo_objects_temp	// load the number of objects into X as we are going to use that as an offset below
+
+// Lets store the objects rotated polar coordinates 
+//store_updated_coordinates:
+store_rotated_polar_coordinates:
+
+	ldx vector_logo_objects_temp
+
+	lda vector_font_n_lo,x 		// set up the memory pointer to the number of points that the current object holds
+	sta v1
+	lda vector_font_n_hi,x
+	sta v2
+
+	ldy #0
+	lda (v1),y 					// load the value of how many points the current object has - will use that as an offset in the loop below
+	sta vector_object_points	// we store the number of points that we have in the current object
+
+	// Update the memory pointers to the current object's rotated polar coordinate table
+	lda vector_font_rot__vex_lo,x
+	sta v_L__vex_lo
+	lda vector_font_rot__vex_hi,x
+	sta v_L__vex_hi
+	lda vector_font_rot_vexx_lo,x
+	sta v_L_vexx_lo
+	lda vector_font_rot_vexx_hi,x
+	sta v_L_vexx_hi
+	lda vector_font_rot__vey_lo,x
+	sta v_L__vey_lo
+	lda vector_font_rot__vey_hi,x
+	sta v_L__vey_hi
+	lda vector_font_rot_vey2_lo,x
+	sta v_L_vey2_lo
+	lda vector_font_rot_vey2_hi,x
+	sta v_L_vey2_hi
+
+	ldy vector_object_points 			// load the number of points we have remaining
+
+continue_storing_object_rotated_polar_coordinates:
+
+	// the current rotation logic above uses vex, vexx, vey & vey2 to store the rotated points. we need to traverse those points and store in the current object's data model itself
+	lda vex, y
+	sta (v_L__vex_lo), y 		// store the rotated value into the rotated polar coordinate. this is NOT corrected for screen coordinates yet. the update_coordinates_logo function will do that.
+	lda vexx, y
+	sta (v_L_vexx_lo), y
+	lda vey, y
+	sta (v_L__vey_lo), y
+	lda vey2, y
+	sta (v_L_vey2_lo), y
+
+	dey 
+	dec vector_object_points
+	bpl continue_storing_object_rotated_polar_coordinates
+//	jmp done_storing_object_rotated_polar_coordinates
+
+//continue_updating_coordinates:
+//	jmp store_rotated_polar_coordinates
+
+//done_storing_object_rotated_polar_coordinates:
+
+	dec vector_logo_objects_temp
+	bpl rotate_object_loop_JMP
+	jmp rotate_object_loop_NEXT
+
+rotate_object_loop_JMP:
+	jmp rotate_object_loop
+
+rotate_object_loop_NEXT:
+
+	rts
+}
+
+
+// -------------------------------------------------------------------------------------------------------------------------
+// Update Objects Coordinates : This routine will take the projected polar coordinates and map to screen coordinates. 
+// -------------------------------------------------------------------------------------------------------------------------
+update_objects_projected_coordinates: {
+
+	ldx vector_logo_objects
+	stx vector_logo_objects_temp
+
+update_point_coordinates_on_objects:
+
+	ldx vector_logo_objects_temp
+
+	// identifies the memory address to the number of points that the current object has as we have to loop through vex, vexx etc. & update coordinates
+	lda vector_font_n_lo,x 		// set up the memory pointer to the number of points that the current object holds
+	sta v1
+	lda vector_font_n_hi,x
+	sta v2
+
+	ldy #0
+	lda (v1),y 					// load the value of how many POINTS the current object has - will use that as an offset in the loop below
+	sta vector_object_points
+
+	// Update the memory pointers to the current object's rotated polar coordinate tables - we are going to read from these
+	lda vector_font_rot__vex_lo,x
+	sta v_L__vex_lo
+	lda vector_font_rot__vex_hi,x
+	sta v_L__vex_hi
+	lda vector_font_rot_vexx_lo,x
+	sta v_L_vexx_lo
+	lda vector_font_rot_vexx_hi,x
+	sta v_L_vexx_hi
+	lda vector_font_rot__vey_lo,x
+	sta v_L__vey_lo
+	lda vector_font_rot__vey_hi,x
+	sta v_L__vey_hi
+	lda vector_font_rot_vey2_lo,x
+	sta v_L_vey2_lo
+	lda vector_font_rot_vey2_hi,x
+	sta v_L_vey2_hi
+
+	// Update the memory pointers to the current object's projected coordinate tables - we are going to write to these
+	lda vector_font_prj__vex_lo,x
+	sta v_P__vex_lo
+	lda vector_font_prj__vex_hi,x
+	sta v_P__vex_hi
+	lda vector_font_prj_vexx_lo,x
+	sta v_P_vexx_lo
+	lda vector_font_prj_vexx_hi,x
+	sta v_P_vexx_hi
+	lda vector_font_prj__vey_lo,x
+	sta v_P__vey_lo
+	lda vector_font_prj__vey_hi,x
+	sta v_P__vey_hi
+	lda vector_font_prj_vey2_lo,x
+	sta v_P_vey2_lo
+	lda vector_font_prj_vey2_hi,x
+	sta v_P_vey2_hi
+
+update_point_coordinates:
+	// all objects are centered on (0,0), which is polar coordinate space, so we have to add in the screen projection coordinates into 320x200 space
+
+	ldy vector_object_points 		// we have to know how many POINTS we are going to work with (or have left as we rotate through the loop)
+
+	// adding #30 for each object so we spread them out on the x axis
+	clc 
+	lda (v_L__vex_lo), y
+	adc vector_logo_coordinate_x_temp
+	bcs vex_more
+
+	sta (v_P__vex_lo), y
+	lda #0
+	sta (v_P_vexx_lo), y 				// we have to refer to the 'lo' address even though we want to store the high byte. This is because we are using indirect indexed which requires the 16 bit pointer in ZP
+	jmp vex_done
+
+vex_more: 	
+	sta (v_P__vex_lo), y
+	lda #1
+	sta (v_P_vexx_lo), y 
+
+vex_done:
+	lda (v_L__vey_lo), y 				// get the y rotated polar coordinate value
+	adc vector_logo_coordinate_y_temp	// we know that we will be within the 200 pixels in height and do not need to check for overflow
+	sta (v_P__vey_lo), y
+	lda #0
+	sta (v_P_vey2_lo), y 
+
+	dec vector_object_points		// we have done one point, now reduce by one to get the next point
+	bpl update_point_coordinates 	// check if we are at +0, which indicates that we still have to go one more round
+
+done_updating_coordinates:
+
+	// we have completed one of the objects, so lets reduce by one and check if we have any more objects to loop through.. 
+	dec vector_logo_objects_temp
+	bpl update_point_coordinates_on_objects_JMP
+	jmp update_point_coordinates_on_objects_NEXT
+
+update_point_coordinates_on_objects_JMP:
+	jmp update_point_coordinates_on_objects
+
+update_point_coordinates_on_objects_NEXT:
+
+	rts
+}
+
+// -------------------------------------------------------------------------------------------------------------------------
+// Draw The Logo : This routine will draw the updated logo using the updated coordinates.
+// -------------------------------------------------------------------------------------------------------------------------
+draw_objects: {
+
+	ldx vector_logo_objects
+	stx vector_logo_objects_temp
+
+draw_objects:
+
+	ldx vector_logo_objects_temp
+
+	// identifies the memory address to the number of lines that the current object has as we have to loop through that further down .. 
+	lda vector_font_l_lo,x
+	sta v1
+	lda vector_font_n_hi,x
+	sta v2
+	ldy #0
+	lda (v1),y
+	sta vector_object_lines
+
+	// identifies the memory address to the number of points that the current object has as we have to loop through vex, vexx etc. & update coordinates
+	lda vector_font_n_lo,x
+	sta v1
+	lda vector_font_n_hi,x
+	sta v2
+	ldy #0
+	lda (v1),y 					// how many lines do we need to draw to complete the object?
+	sta vector_object_points
+
+	// get the reference pointers set up to the line segment definitions.. which we use to identify the coordinates for the line segments. 
+	lda vector_font_x1_lo,y
+	sta v_x1_lo
+	lda vector_font_x1_hi,y
+	sta v_x1_hi
+
+	lda vector_font_y1_lo,y
+	sta v_y1_lo
+	lda vector_font_y1_hi,y
+	sta v_y1_hi
+
+	lda vector_font_x2_lo,y
+	sta v_x2_lo
+	lda vector_font_x2_hi,y
+	sta v_x2_hi
+
+	lda vector_font_y2_lo,y
+	sta v_y2_lo
+	lda vector_font_y2_hi,y
+	sta v_y2_hi
+
+	// Update the memory pointers to the current object's projected coordinate tables - we are going to write to these
+	lda vector_font_prj__vex_lo,y
+	sta v_P__vex_lo 					// x1   = v_P__vex_lo
+	lda vector_font_prj__vex_hi,y
+	sta v_P__vex_hi
+	lda vector_font_prj_vexx_lo,y
+	sta v_P_vexx_lo 					// x1+1 = v_P_vexx_lo
+	lda vector_font_prj_vexx_hi,y
+	sta v_P_vexx_hi
+	lda vector_font_prj__vey_lo,y
+	sta v_P__vey_lo 					// y1   = v_P__vey_lo
+	lda vector_font_prj__vey_hi,y
+	sta v_P__vey_hi
+	lda vector_font_prj_vey2_lo,y
+	sta v_P_vey2_lo 					// y1+1 = v_P_vey2_lo
+	lda vector_font_prj_vey2_hi,y
+	sta v_P_vey2_hi
+
+
+draw_object_lines:
+
+
+
+	// extract the line segment definition and use that as an index to the coordinates which we populate the line drawing inputs with
+
+	// *=$3400
+	// vector_font_D_x1:		.byte 0,1,2 	// vector_font_x1_lo + vector_font_x1_hi	>>		v_x1_lo
+	// vector_font_D_y1:		.byte 0,1,2		// vector_font_y1_lo + vector_font_y1_hi	>> 		v_y1_lo
+	// vector_font_D_x2:   		.byte 1,2,0 	// vector_font_x2_lo + vector_font_x2_hi	>> 		v_x2_lo
+	// vector_font_D_y2:   		.byte 1,2,0 	// vector_font_y2_lo + vector_font_y2_hi 	>> 		v_y2_lo
+	// 
+	// *=$3600
+	// vector_font_D_P__vex:	.byte 0,0,0 	// vector_font_prj__vex_lo + vector_font_prj__vex_hi 	>> 	v_P__vex_lo
+	// vector_font_D_P_vexx:	.byte 0,0,0 	// vector_font_prj_vexx_lo + vector_font_prj_vexx_hi 	>> 	v_P_vexx_lo
+	// vector_font_D_P__vey:	.byte 0,0,0 	// vector_font_prj__vey_lo + vector_font_prj__vey_hi 	>> 	v_P__vey_lo
+	// vector_font_D_P_vey2:	.byte 0,0,0 	// vector_font_prj_vey2_lo + vector_font_prj_vey2_hi 	>> 	v_P_vey2_lo
+
+	// get (x1,y1) as a starting coordinate
+	//ldy vector_object_points
+	ldy vector_object_lines
+	lda (v_x1_lo),y 			// this should give the offset to the coordinate we need
+	tay
+	lda (v_P__vex_lo),y 		// we use that offset against the rotated coordinate table to derive x1
+	sta x1
+	lda (v_P_vexx_lo),y
+	sta x1+1
+
+	//ldy vector_object_points
+	ldy vector_object_lines
+	lda (v_y1_lo),y
+	tay
+	lda (v_P__vey_lo),y
+	sta y1
+	lda (v_P_vey2_lo),y
+	sta y1+1
+
+	// get (x2,y2) as a starting coordinate
+	//ldy vector_object_points
+	ldy vector_object_lines
+	lda (v_x2_lo),y 			// this should give the offset to the coordinate we need
+	tay
+	lda (v_P__vex_lo),y 		// we use that offset against the rotated coordinate table to derive x1
+	sta x2
+	lda (v_P_vexx_lo),y
+	sta x2+1
+
+	//ldy vector_object_points
+	ldy vector_object_lines
+	lda (v_y2_lo),y
+	tay
+	lda (v_P__vey_lo),y
+	sta y2
+	lda (v_P_vey2_lo),y
+	sta y2+1
+
+	jsr linedraw
+
+	dec vector_object_lines
+	bpl draw_object_lines_JMP
+	jmp draw_object_lines_NEXT
+
+draw_object_lines_JMP:
+	jmp draw_object_lines
+
+draw_object_lines_NEXT:
+	dec vector_logo_objects_temp
+	bpl draw_objects_JMP
+	jmp draw_objects_NEXT
+
+draw_objects_JMP:
+	jmp draw_objects
+
+draw_objects_NEXT:
+
+	rts
+}
+
+
+
+// -------------------------------------------------------------------------------------------------------------------------
+// Rotate & Project Logo : This continously rotates the logo, projects it and stores the coordinates centerd mid screen
+// -------------------------------------------------------------------------------------------------------------------------
+
+
+
+
+// IRQ PART 1 ----------------------------------------------------------------
+irq0: {
+	irq_start(end)
+
+
+	inc framecount
+
+	// Set screen mode
+
+	// Screen control register #1. Bits:
+	//   Bits #0-#2: Vertical raster scroll.
+	//   Bit #3: Screen height; 0 = 24 rows; 1 = 25 rows.
+	//   Bit #4: 0 = Screen off, complete screen is covered by border; 1 = Screen on, normal screen contents are visible.
+	//   Bit #5: 0 = Text mode; 1 = Bitmap mode.
+	//   Bit #6: 1 = Extended background mode on.
+	//   Bit #7: Read: Current raster line (bit #8). 
+	// Write: Raster line to generate interrupt at (bit #8).
+	// Default: $1B, %00011011.
+
+	//lda #59 		// standard bitmap mode 320x200
+	lda #%00111011
+	sta $d011
+
+	//lda #8
+	lda #%00001000
+	sta $d016
+	// screen memory ptr
+	//lda #56
+	lda #%00111000
+	sta $d018
+
+	// we are in part 1 and we have to update the scroller
+	//jsr part_1_scroller_update_char_row
+
+	irq_end(irq1, textmodeswitchline)
+end:
+	rti
+}
+
+irq1: {
+	irq_start(end)
+
+	//lda #27 		// screen on, text mode
+	lda #%00011011
+	sta $d011
+
+	lda framecount
+	and #7
+	eor #7 		// xor bits 0-2 and leave bit 3 zero for 38 column mode
+	sta $d016
+
+	//lda #4		// this points to the ROM mapped character set
+	lda #%00000100
+	sta $d018
+
+	irq_end(irq2, rastercolorline)
+end:
+}
+
+// Stable raster IRQ for color bars
+irq2: {
+	double_irq(end, irq3)
+
+irq3:
+
+	//jsr colwash
+
+
+	irq_end(irq0, irq0line)
+end:
+}
+// IRQ PART 1 ****************
+
+
+
+
